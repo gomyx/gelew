@@ -1,103 +1,58 @@
 # gelew
 
-gelew is a Python utility that inspects email addresses and headers for display trace issues and returns a precise exit code.
+Environment file linter: gelew checks dotenv files for mistakes that different loaders interpret differently, before a deploy finds them for you.
 
-gelew - display trace for email addresses and headers, in Python
+## The problem
 
+There is no specification for dotenv. One library strips inline comments, another keeps them as part of the value, and a shell that sources the same file does a third thing entirely. A password containing `#` or `$` is the usual way people learn this.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about display trace
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/gomyx/gelew/releases) and [wiki](https://github.com/gomyx/gelew/wiki)
-
-## Getting it
+## Quick start
 
 ```sh
-pip install git+https://github.com/gomyx/gelew
+gelew .env .env.production
+gelew --against .env.example .env
 ```
 
-Single file, standard library only. Works on Python 3.10 or newer.
+The second form also reports keys present in the template and missing from the real file, and the reverse.
 
-## Running it
+## Rules
 
-```sh
-python -m gelew sample.email
-```
+- Duplicate keys, where loaders disagree on whether first or last wins.
+- Spaces around the equals sign, which a shell reads as a command.
+- Unquoted values containing a hash preceded by whitespace.
+- Dollar signs in double quotes that some tools expand and others leave alone.
+- A missing final newline, after which appended entries merge with the last one.
+- Windows line endings, which leave a carriage return inside every value.
+- Keys with hyphens or leading digits.
 
-From code:
+## Privacy
 
-```python
-from main import run
+Values are never printed. A finding names the file, line number, key and rule, and describes the offending character without quoting the text around it. This makes it safe to run in a build log that many people can read.
 
-code = run(["--fail-fast", "sample.email"])
-raise SystemExit(code)
-```
+## Fixing
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+`--fix` rewrites only what can be changed without altering meaning under any common loader: line endings, the final newline and spaces around the equals sign. Quoting is left to you, because choosing it requires knowing what the author meant. The original is kept beside the new file with a `.bak` suffix.
 
-## Flags
+## Silencing a rule
 
-| Option | Effect |
-|---|---|
-| `--write` | save a repaired copy as <input>.fixed |
-| `-` | read from stdin |
-| `--fail-fast` | stop at the first finding |
+A comment of the form `# gelew-ignore dollar` on the preceding line suppresses that rule for one entry. There is no global off switch; if a rule is wrong for your loader, pass `--loader node` or `--loader compose` and the set of checks adjusts to that parser's behaviour.
 
-## Motivation
+## Exit status
 
-Background. A valid syntax says nothing about whether the mailbox exists. On top of that, the local part is case-sensitive by spec but almost never in practice.
+Returns 0 for a clean file, 1 when findings were reported and 2 when an input was not found.
 
-## What it catches
+## Loader profiles
 
-- Plus addressing (user+tag) is supported by many providers but not all.
-- Header lines must be folded under 998 characters.
-- Display names with commas must be quoted.
-- Internationalized addresses need SMTPUTF8 support end to end.
+Each profile encodes observed behaviour of a specific parser: how it treats quotes, whether it interpolates, and what it does with `export` prefixes. The default profile is the strictest and reports anything that any of them would read differently. Narrowing to one profile reduces noise when a single runtime reads the file.
 
-## Questions
+## Multiline values
 
-**Is the ordering deterministic?**
-Findings are ordered by position, then by rule name.
+Private keys and certificates are often pasted across several lines inside double quotes. Some readers support that and some stop at the first newline, leaving a truncated key that fails much later with a confusing cryptography error. gelew reports such values under their own rule and suggests base64 encoding the material when portability matters.
 
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
+## Continuous use
 
-**Will it modify my email addresses and headers?**
-No. `--write` creates a separate file and leaves the original alone.
+A pre-commit hook on the template file keeps the example honest as new settings are added. Real environment files should stay out of version control, and the tool warns when it sees one that git is tracking.
 
+## Output for editors
 
-## Helping out
-
-Bug reports with a tiny reproducing address get fixed first.
-
-## Notes on email addresses and headers
-
-A valid syntax says nothing about whether the mailbox exists. The local part is case-sensitive by spec but almost never in practice. Plus addressing (user+tag) is supported by many providers but not all. Header lines must be folded under 998 characters. Display names with commas must be quoted. Internationalized addresses need SMTPUTF8 support end to end.
-
-## Sample output
-
-```
-gelew [pass] address #1: a valid syntax says nothing about whether the mailbox exists
-gelew [repair] address #2: the local part is case-sensitive by spec but almost never in
-gelew [pass] address #3: plus addressing (user+tag) is supported by many providers bu
-gelew [note] address #4: header lines must be folded under 998 characters
-gelew [pass] address #5: display names with commas must be quoted
-gelew [repair] address #6: internationalized addresses need SMTPUTF8 support end to end
-gelew [note] address #7: a valid syntax says nothing about whether the mailbox exists
-```
-
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Findings go to stdout, diagnostics to stderr. Output is ordered and reproducible. Flags only, no config file.
-
-## History
-
-- v0.1.0: initial tagged release.
+`--format unix` prints findings as path, line and message separated by colons, which most editors can jump through directly. Continuous integration logs show the same lines unchanged.
